@@ -1,0 +1,112 @@
+# SONORA Desktop (Linux) — Tauri 2 + WebKitGTK.
+#
+# Linux only. No production secrets are used anywhere in this file: the
+# build job only compiles and uploads artifacts, and only the
+# tag-gated release job publishes a GitHub Release (contents: write).
+#
+# Triggers: pushes/PRs to desktop/tauri-linux, v* tags, manual dispatch.
+# The release job runs ONLY on v* tag pushes.
+#
+# NOTE: this file cannot be pushed through the GitHub API (403 on
+# .github/workflows/* paths). It is committed on desktop/tauri-linux
+# and must be applied through the GitHub web UI before CI can run.
+# Until then, no build, artifact, or release may be claimed.
+#
+# The release step is idempotent: if a release (e.g. a draft created
+# alongside the tag in the web UI) already exists for the tag, the
+# artifacts are uploaded to it and the draft is published, instead of
+# failing on a duplicate `gh release create`.
+#
+# Known limitation (see docs/OPERATIONS.md §15.2): the Tauri webview
+# origin (tauri://localhost) is not in the Worker's ALLOWED_ORIGINS,
+# so the online catalog is CORS-blocked in the desktop app until a
+# Worker-side decision is made and deployed. Local-file playback and
+# the EQ/DSP engine do not need the network and are unaffected.
+
+name: SONORA Desktop (Linux)
+
+on:
+  push:
+    branches: [desktop/tauri-linux]
+    tags: ['v*']
+  pull_request:
+    branches: [desktop/tauri-linux]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Linux AppImage + .deb
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '20'
+      - name: Run frontend tests
+        run: node --test tests/*.test.js
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev pkg-config libfuse2
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1 (stable)
+        with:
+          toolchain: stable
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2"
+      - name: Stage the player
+        run: node scripts/stage-desktop.mjs
+      - name: Build AppImage + .deb
+        working-directory: src-tauri
+        run: cargo tauri build
+      - name: Collect bundles
+        run: |
+          mkdir -p dist
+          cp src-tauri/target/release/bundle/appimage/*.AppImage src-tauri/target/release/bundle/deb/*.deb dist/
+          ls -l dist/
+      - name: Upload artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sonora-linux
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sonora-linux
+          path: artifacts
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l artifacts/
+          RELEASE_NOTES="SONORA desktop shell (Tauri 2 + WebKitGTK), version $GITHUB_REF_NAME, Linux only.
+
+          Download the .AppImage (portable; make it executable) or the .deb (Debian/Ubuntu).
+          The host needs WebKitGTK 4.1 runtime libraries, GTK 3, and a compatible glibc; the AppImage does not bundle all of them.
+
+          Known limitation: the online catalog is CORS-blocked in the desktop app until the Worker allowlist decision in docs/OPERATIONS.md §15.2 is made and deployed. Local-file playback and the EQ/DSP engine work fully offline."
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
+            gh release edit "$GITHUB_REF_NAME" --draft=false
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --title "SONORA Desktop $GITHUB_REF_NAME (Linux)" \
+              --notes "$RELEASE_NOTES" \
+              artifacts/*
+          fi
