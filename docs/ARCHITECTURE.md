@@ -765,17 +765,22 @@ manual-only (`workflow_dispatch`), so two independent
 concurrency group. `.nojekyll` already exists in the repo, and
 the static upload of `.` matches the current static site.
 
-### 13.6 Desktop (Tauri 2, scaffolding only)
+### 13.6 Desktop (Tauri 2, Linux shell)
 
 `src-tauri/` holds a minimal Tauri 2 shell: `Cargo.toml`, `src/main.rs`,
 `build.rs`, `tauri.conf.json` (`frontendDist` → generated `desktop/dist`,
-AppImage target only, CSP allowing the player's CDN fonts/images and
-`blob:` media), and an empty `capabilities/default.json` (no fs/shell
-plugins). `scripts/stage-desktop.mjs` (Node, no bundler) copies only
-`index.html`, `css/`, `js/`, `icons/`, `manifest.webmanifest` and
-`sw.js` into `desktop/dist`; the web root
-remains the single source of truth. No AppImage was built in this
-change (no Rust toolchain in the environment); see OPERATIONS §15.
+AppImage + .deb targets, CSP allowing the player's CDN fonts/images,
+`https:` manifest/media fetches and `blob:` media), and an empty
+`capabilities/default.json` (no fs/shell plugins). `scripts/stage-desktop.mjs`
+(Node, no bundler) copies only `index.html`, `css/`, `js/`, `icons/`,
+`manifest.webmanifest` and `sw.js` (15 files) into `desktop/dist`; the web
+root remains the single source of truth. Version `0.1.0`. CI builds the
+artifacts (`.github/workflows/desktop-linux.yml`); no artifact is claimed
+until a CI run is green. Known limitation: the Tauri webview origin
+(`tauri://localhost`) is not in the Worker's `ALLOWED_ORIGINS`, so the
+online catalog is CORS-blocked in the desktop app until a Worker-side
+decision is made and deployed; local playback and DSP are unaffected.
+See OPERATIONS §15.
 
 ### 13.7 Licensing assessment (Aurora / MusicBazi)
 

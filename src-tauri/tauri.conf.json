@@ -27,12 +27,15 @@
     "active": true,
     "category": "Music",
     "icon": [
-      "../icons/icon-512.png"
+      "../icons/icon-512.png",
+      "../icons/icon-192.png",
+      "../icons/icon-32.png"
     ],
     "longDescription": "SONORA desktop player: the static web player in a Tauri 2 shell, with the Audio Studio DSP engine and local-file playback.",
     "shortDescription": "SONORA \u2014 Listen deeper.",
     "targets": [
-      "appimage"
+      "appimage",
+      "deb"
     ]
   },
   "identifier": "com.mhdlabs.sonora",

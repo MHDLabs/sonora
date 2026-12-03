@@ -28,9 +28,9 @@ stored in Dropbox and published as a live catalog for the player.
 - **PWA** — installable app shell with offline support for the player
   UI (catalog and media still need a connection). See
   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §13.5.
-- **Desktop** — Tauri 2 Linux scaffolding in `src-tauri/` (AppImage
-  target). Not built in this environment; see
-  [`docs/OPERATIONS.md`](docs/OPERATIONS.md) §15.
+- **Desktop** — Tauri 2 Linux shell in `src-tauri/` (AppImage + .deb
+  targets, built by CI). See [`docs/OPERATIONS.md`](docs/OPERATIONS.md)
+  §15; the online catalog needs the Worker CORS decision in §15.2.
 - **Production catalog** — the player reads only the configured Cloudflare
   Worker `GET /api/manifest.json`. There is no bundled catalog or demo-audio
   fallback; only published, ready tracks appear.

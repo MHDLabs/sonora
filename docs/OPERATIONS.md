@@ -498,20 +498,18 @@ need a schema rollback, and rolling back does not lose D1 data. Do not
 drop these tables or columns in a cleanup without an explicit migration
 and a backup, and do not build new features on them.
 
-## 15. Desktop application (Tauri 2, Linux AppImage) — scaffolding only
+## 15. Desktop application (Tauri 2, Linux AppImage + .deb)
 
-Status: scaffolding was added but **no AppImage was built** in the
-environment where this change was made (no `cargo`/Rust toolchain, no
-Tauri CLI run). Re-verified during the hardening review: `cargo` and
-`rustc` are both `command not found`, and `pkg-config` reports
-`webkit2gtk-4.1` and `gtk+-3.0` as not found, so `cargo tauri build`
-cannot run here at all. Do not claim a release artifact, size, or compatibility
-result until a real build has run. The staging script was run and
-verified in the same review: `desktop/dist/` contained exactly the 16
-player files (index, 3 CSS, 5 JS, 4 icons, manifest, `sw.js`,
-`audio/manifest.json`) and no Cloudflare Worker source or
-documentation. The procedure below is the intended one; verify each
-step on the build machine.
+Status: the shell is complete on branch `desktop/tauri-linux`
+(version `0.1.0`): `src-tauri/` config, icon set, empty plugin
+capabilities, staging script, and a Linux-only CI workflow
+(`.github/workflows/desktop-linux.yml`) that builds AppImage + .deb
+and publishes a GitHub Release from `v*` tags. The workflow file
+cannot be pushed through the GitHub API (403 on workflow paths); it is
+committed on the branch and must be applied through the GitHub web UI
+before CI can run. **No artifact is claimed until a CI run is green
+and the artifact has been downloaded and launched.** The first build
+is the CI run, not a local build.
 
 ### 15.1 What it is
 
@@ -519,49 +517,89 @@ Tauri 2 is a native shell around the system WebView. On Linux that is
 WebKitGTK — the desktop app is not a fully native widget UI and does
 not eliminate system runtime dependencies. The frontend is the same
 static player; `scripts/stage-desktop.mjs` copies only the maintained
-player files into generated `desktop/dist/`, which
-`src-tauri/tauri.conf.json` packages as `frontendDist`. No backend
-secrets are embedded; cloud features use the configured `SONORA_API`
-value (empty by default, as on the web).
+player files (`index.html`, `css/`, `js/`, `icons/`,
+`manifest.webmanifest`, `sw.js` — 15 files) into generated
+`desktop/dist/`, which `src-tauri/tauri.conf.json` packages as
+`frontendDist`. No backend secrets are embedded. `index.html` sets
+`window.SONORA_API` to the production Worker origin, so the desktop
+player uses the same published catalog as the website. No plugins are
+granted (`capabilities/default.json` has empty permissions): local
+files use the browser file input and object URLs, exactly as on the
+web. The service worker cannot register from the `tauri://` custom
+scheme; registration is guarded and failure-tolerant, so this is a
+no-op in the desktop app rather than an error.
 
-### 15.2 Prerequisites (build machine)
+### 15.2 Known limitation: online catalog needs a Worker CORS decision
+
+On Linux the Tauri webview origin is `tauri://localhost`, an opaque
+origin. The Worker echoes CORS headers only for origins in
+`ALLOWED_ORIGINS` (currently the two GitHub Pages origins), so from
+the desktop app both the `fetch()` of `/api/manifest.json` and the
+`crossOrigin="anonymous"` media requests are rejected by the browser:
+the catalog loads empty and remote tracks do not play. Local-file
+playback and the full EQ/DSP engine are unaffected — they never touch
+the network. Fixing the online catalog needs an owner decision on the
+Worker side (extend `ALLOWED_ORIGINS` and redeploy, or a Rust-side
+fetch via `tauri-plugin-http`); it must not be worked around by
+weakening Worker CORS or by pointing the app at a remote website URL.
+Do not claim the online catalog works in the desktop app until it has
+been verified in a real build after that decision.
+
+### 15.3 Prerequisites (build machine)
 
 - Rust toolchain (`rustup`, stable) and the Tauri CLI
-  (`cargo install tauri-cli --version "^2"` or `npx @tauri-apps/cli`).
+  (`cargo install tauri-cli --version "^2"`).
 - Node.js (for the staging script only; no frontend bundler).
 - Linux system packages for Tauri 2 / WebKitGTK 4.1, e.g. on Debian/Ubuntu:
   `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`,
-  `librsvg2-dev`, `libsoup-3.0-dev`, `build-essential`, `pkg-config`.
-  Exact package names vary by distribution — check the Tauri 2 Linux
-  prerequisites for the target distribution before building.
-- Build on an appropriately old, supported baseline (e.g. an older
-  Ubuntu LTS) if broad glibc compatibility is wanted; an AppImage built
-  against a new glibc will not run on older systems. WebKitGTK itself
-  remains a runtime dependency of the AppImage host system.
+  `librsvg2-dev`, `libsoup-3.0-dev`, `build-essential`, `pkg-config`,
+  `libxdo-dev`, `libssl-dev`, `curl`, `wget`, `file`, `libfuse2`.
+  On Arch Linux the runtime equivalents are `webkit2gtk-4.1`, `gtk3`,
+  and a compatible glibc; build dependencies come from the `base-devel`
+  group plus the `webkit2gtk-4.1` headers. Exact package names vary by
+  distribution — check the Tauri 2 Linux prerequisites for the target
+  distribution before building.
+- Build on an appropriately old, supported baseline (e.g. Ubuntu
+  22.04 in CI) if broad glibc compatibility is wanted; an AppImage
+  built against a new glibc will not run on older systems. WebKitGTK
+  itself remains a runtime dependency of the AppImage host system.
 
-### 15.3 Build
+### 15.4 Build, CI, and release
+
+Local build (after the CORS decision in §15.2, if the online catalog
+is to be tested):
 
 ```bash
 node scripts/stage-desktop.mjs
 cd src-tauri
-cargo tauri build --target appimage   # or: cargo tauri build (AppImage is the configured target)
+cargo tauri build   # AppImage + .deb, per tauri.conf.json targets
 ```
 
-Record: the produced `.AppImage` path, its byte size, executable
-permission (`ls -l`), and the result of launching it on the baseline
-system (window opens, local file picker works, remote catalog plays
-with `SONORA_API` set, DSP controls respond in WebKitGTK). Only then
-attach it to a release. Do not use a remote website URL as the
-production frontend: the app must bundle its local assets.
+CI (`.github/workflows/desktop-linux.yml`, Linux only): the `build`
+job runs on pushes/PRs to `desktop/tauri-linux`, on `v*` tags, and on
+manual dispatch; it installs the system dependencies, stable Rust and
+the Tauri CLI, stages the player, builds, and uploads the AppImage
+and .deb as artifacts. The `release` job runs only on `v*` tags: it
+downloads those artifacts and creates a GitHub Release with
+`gh release create`, attaching both files. No production secrets are
+used anywhere in the file. To release: apply the workflow file, wait
+for a green `build` run on the branch, then push tag `v0.1.0` from
+the branch head.
 
-### 15.4 Runtime dependencies (to document with the release)
+Record for every release: the CI run URL, the produced artifact
+names and byte sizes, executable permission (`ls -l`), and the result
+of launching it on the target system (window opens, local file picker
+works, DSP controls respond in WebKitGTK, and — after §15.2 — the
+remote catalog loads and plays). Only then is the release announced.
+Do not use a remote website URL as the production frontend: the app
+must bundle its local assets.
+
+### 15.5 Runtime dependencies (to document with the release)
 
 WebKitGTK 4.1 runtime libraries, GTK 3, and a compatible glibc are
 required on the host; the AppImage does not bundle all of them.
 List the exact libraries observed on the tested baseline in the
-release notes. Windows/Android targets are intentionally not built;
-the frontend/backend separation and minimal permissions keep them
-possible later without rework.
+release notes. Windows/macOS targets are intentionally not built.
 
 ## 16. PWA deployment notes
 
